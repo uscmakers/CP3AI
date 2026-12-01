@@ -1396,42 +1396,29 @@ def choose_triangle_6_middle_plan(
     cup,
     slots,
     occupancy,
-    step_size=15,
-    formation_index=None
+    step_size=15
 ):
     """
-    Hardcoded strategy for the cup in triangle_6 position 1.
+    Hardcoded strategy for cup 1 of triangle_6.
 
-    If the cup in position 0 or 2 is already removed, attempt
-    direct parking. Otherwise temporarily move the position-0
-    cup, or the position-2 cup if that fails, using the first
-    buffer that works.
+    If cup 0 or 2 is already removed, attempt direct parking.
+    Otherwise temporarily move cup 0, or cup 2 if that fails,
+    using the first buffer that works.
 
-    formation_index maps active cup IDs to formation positions.
-    Omit it when cup IDs are the formation positions.
+    Cup IDs are formation positions (see game_engine.py).
     """
 
     if selected_id not in active:
         return None
 
-    if formation_index is None:
-        formation_index = {cup_id: cup_id for cup_id in active}
-
-    id_at = {
-        index: cup_id
-        for cup_id, index in formation_index.items()
-        if cup_id in active
-    }
-
-    blocker_positions = TRIANGLE_6_MIDDLE_RULES.get(
-        formation_index.get(selected_id)
-    )
+    blocker_positions = TRIANGLE_6_MIDDLE_RULES.get(selected_id)
 
     if blocker_positions is None:
         return None
 
     blocker_ids = [
-        id_at.get(index) for index in blocker_positions
+        index if index in active else None
+        for index in blocker_positions
     ]
 
     if any(
