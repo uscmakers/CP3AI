@@ -12,6 +12,7 @@ struct TableSnapshot: Decodable, Equatable {
         let xMm: Double
         let yMm: Double
         let slotId: String?
+        /// Equal to `id` for active cups: cup IDs are formation spots.
         let formationIndex: Int?
 
         var isActive: Bool { status == "active" }
@@ -22,7 +23,7 @@ struct TableSnapshot: Decodable, Equatable {
         let index: Int
         let xMm: Double
         let yMm: Double
-        /// The cup in this spot, or the cup that was last there.
+        /// The ID of the cup in this spot (or last in it): always equal to `index`.
         let cupId: Int?
     }
 

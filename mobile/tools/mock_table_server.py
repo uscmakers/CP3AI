@@ -3,8 +3,10 @@ Stand-in for the table server, for trying the iOS app without the gantry.
 
 Speaks docs/websocket-protocol.md. No movement planning: a hit cup
 goes straight to a parking slot after a short "moving" delay, and a
-rearrangement pairs cups with the new spots row by row. Standard
-library only.
+rearrangement moves the cups into the new spots. Cup IDs follow the
+Arduino's numbering: a cup's ID is its spot, counted by level from
+the bottom-left cup (0); cups are renumbered after a rearrangement,
+parked cups after the active ones. Standard library only.
 
     python3 mock_table_server.py              # listens on port 8765
     python3 mock_table_server.py --start triangle_6 --move-seconds 0.5
@@ -32,13 +34,14 @@ WORKSPACE_WIDTH = 810
 BACK_CLEARANCE = 40
 PORT = 8765
 
-# Offsets in cup diameters, as in software/layouts.py.
+# Offsets in cup diameters, as in software/layouts.py, in level order
+# (bottom row first, left to right). A position's index is its cup ID.
 LAYOUTS = {
     "triangle_10": [(-1.5, 0), (-0.5, 0), (0.5, 0), (1.5, 0),
                     (-1, H), (0, H), (1, H),
                     (-0.5, 2 * H), (0.5, 2 * H), (0, 3 * H)],
     "triangle_6": [(-1, 0), (0, 0), (1, 0), (-0.5, H), (0.5, H), (0, 2 * H)],
-    "backpack_kid_5": [(0, 0), (0, 1), (0, 2), (H, 0.5), (H, 1.5)],
+    "backpack_kid_5": [(0, 0), (H, 0.5), (0, 1), (H, 1.5), (0, 2)],
     "triangle_3": [(-0.5, 0), (0.5, 0), (0, H)],
     "vertical_2": [(0, 0), (0, 1)],
 }
@@ -72,8 +75,7 @@ class Game:
     def reset(self):
         self.formation = self.start
         self.spots = place(self.formation)
-        self.spot_cup = list(range(len(self.spots)))  # spot index -> cup id
-        self.active = {i: p for i, p in enumerate(self.spots)}
+        self.active = {i: p for i, p in enumerate(self.spots)}  # cup id = spot index
         self.parked = {}  # cup id -> slot
         self.rearrangements_left = 1
         self.started = False
@@ -89,7 +91,7 @@ class Game:
 
     def snapshot(self):
         r = lambda v: round(v, 2)
-        cups = [{"id": i, "status": "active", "formation_index": self.spot_cup.index(i) if i in self.spot_cup else None,
+        cups = [{"id": i, "status": "active", "formation_index": i,
                  "x_mm": r(x), "y_mm": r(y)} for i, (x, y) in sorted(self.active.items())]
         cups += [{"id": i, "status": "parked", "slot_id": s,
                   "x_mm": r(slot_position(s)[0]), "y_mm": r(slot_position(s)[1])} for i, s in sorted(self.parked.items())]
@@ -100,7 +102,7 @@ class Game:
             "rearrange_option": self.option, "cup_diameter_mm": D,
             "gantry": {"x_mm": 405.0, "y_mm": 600.0},
             "cups": cups,
-            "spots": [{"index": i, "x_mm": r(x), "y_mm": r(y), "cup_id": self.spot_cup[i]}
+            "spots": [{"index": i, "x_mm": r(x), "y_mm": r(y), "cup_id": i}
                       for i, (x, y) in enumerate(self.spots)],
         }
 
@@ -167,18 +169,16 @@ class Server:
         print(f"parked cup {cup} in {game.parked[cup]}")
 
     def rearrange(self, option):
+        # Cups fill the new spots in level order and take the spot's index
+        # as their new ID. Parked cups are renumbered after them, in slot order.
         game = self.game
-        row = lambda p: (round(p[1], 1), p[0])
-        cups = sorted(game.active, key=lambda c: row(game.active[c]))
-        targets = sorted(range(len(LAYOUTS[option])), key=lambda i: row(place(option)[i]))
         game.formation = option
         game.spots = place(option)
-        game.spot_cup = [None] * len(game.spots)
-        for cup, index in zip(cups, targets):
-            game.spot_cup[index] = cup
-            game.active[cup] = game.spots[index]
+        game.active = {i: p for i, p in enumerate(game.spots)}
+        parked = sorted(game.parked.values(), key=SLOTS.index)
+        game.parked = {len(game.active) + n: slot for n, slot in enumerate(parked)}
         game.rearrangements_left -= 1
-        print(f"rearranged into {option}")
+        print(f"rearranged into {option}; cups renumbered 0-{len(game.active) - 1}")
 
     async def handle(self, reader, writer):
         try:

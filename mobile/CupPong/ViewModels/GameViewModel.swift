@@ -110,8 +110,9 @@ final class GameViewModel {
         localCups[index].isRemoved.toggle()
     }
 
-    /// Moves the remaining cups into `newFormation`. Cups keep their identity
-    /// so the view can animate each one sliding to its new spot.
+    /// Moves the remaining cups into `newFormation` and renumbers them by level,
+    /// as the Arduino and the table server do. The view animates each cup number
+    /// from its old spot to its new one.
     func apply(_ newFormation: Formation) {
         if isTableMode {
             guard canAct else { return }
@@ -120,11 +121,10 @@ final class GameViewModel {
         }
 
         guard rearrangementsLeft > 0 else { return }
-        let active = localCups.filter { !$0.isRemoved }.sorted(by: Self.rowOrder)
-        guard active.count == newFormation.cupCount else { return }
+        guard remainingCount == newFormation.cupCount else { return }
 
-        let targets = newFormation.positions.sorted(by: Self.rowOrder)
-        localCups = zip(active, targets).map { Cup(id: $0.id, position: $1) }
+        let targets = newFormation.levelOrderedPositions
+        localCups = targets.enumerated().map { Cup(id: $0.offset, position: $0.element) }
         localFormation = newFormation
         localRearrangementsUsed += 1
     }
@@ -182,10 +182,4 @@ final class GameViewModel {
         return cups
     }
 
-    // Pair cups with targets row by row so movements stay short.
-    private static func rowOrder(_ a: Cup, _ b: Cup) -> Bool { rowOrder(a.position, b.position) }
-
-    private static func rowOrder(_ a: CupPosition, _ b: CupPosition) -> Bool {
-        abs(a.y - b.y) > 0.01 ? a.y < b.y : a.x < b.x
-    }
 }
