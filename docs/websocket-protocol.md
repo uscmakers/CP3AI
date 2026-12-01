@@ -46,12 +46,20 @@ on the next.
 
 Everything except `type` and `spots` is what `GameEngine.snapshot()` returns.
 
+Cup IDs match the Arduino's numbering. A cup's ID is its spot in the current
+formation, counted by level: the bottom-left cup is 0, then left to right
+along the bottom row, then the next row up (triangle_10: 0–3, 4–6, 7–8, 9).
+Cups are numbered when a game is racked and again after every rearrangement.
+Between those, IDs stay fixed, so hitting a cup leaves a gap. After a
+rearrangement, parked cups are numbered after the active ones, in
+parking-slot order. An active cup's `formation_index` is always equal to its
+`id`.
+
 `spots` lists every position of the current formation, including those whose
-cup has been hit. `cup_id` is the cup in that spot, or the cup that was last
-there; it is `null` if no cup was ever assigned to it. The app draws a spot as
-a cup if that cup is `active`, otherwise as an empty outline. Build it from
-`engine.formation_positions` and `engine.formation_index`. A server that
-leaves `spots` out still works: the app then draws only the active cups.
+cup has been hit. A spot's `cup_id` is its `index`. The app draws a spot as a
+cup if that cup is `active`, otherwise as an empty outline. Build it from
+`engine.formation_positions`. A server that leaves `spots` out still works:
+the app then draws only the active cups.
 
 `busy` is true while the gantry is moving. The app disables its buttons, and
 the server rejects commands, until a `state` with `busy: false` arrives.

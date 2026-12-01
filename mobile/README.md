@@ -118,6 +118,7 @@ Formations match `rack_layouts` in `../software/layouts.py`, using the same IDs 
 | 3 | Triangle (2-1) | `triangle_3` |
 | 2 | Vertical | `vertical_2` |
 
+- **Cup IDs:** a cup's ID is its spot in the formation, counted by level the way the Arduino numbers cups: the bottom-left cup is 0, then left to right along the bottom row, then the next row up. Cups are numbered when racked and again after every rearrangement, so list a formation's positions in that order.
 - **To add a formation:** define it in `FormationLibrary` in `Models/Formation.swift` and add it to `all`. Add it to `software/layouts.py` too so the gantry planner and the app stay in sync.
 - **To change the rerack rules:** edit `RerackRules` in `Models/RerackRules.swift`. `suggestedCounts` sets the cup counts that trigger a suggestion, and `maxRearrangements` sets the per-game limit. Both mirror `REARRANGE_FORMATIONS` and `MAX_REARRANGEMENTS` in `software/motion_viewer.py`.
 
