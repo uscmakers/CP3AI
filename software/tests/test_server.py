@@ -252,8 +252,13 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state["formation"], "backpack_kid_5")
         self.assertEqual(state["rearrangements_left"], 0)
         self.assertIsNone(state["rearrange_option"])
+        # Cups are renumbered by level in the new formation; the
+        # parked cup takes the next ID.
         active = {cup["id"] for cup in state["cups"] if cup["status"] == "active"}
+        self.assertEqual(active, set(range(5)))
         self.assertEqual({spot["cup_id"] for spot in state["spots"]}, active)
+        parked = [cup["id"] for cup in state["cups"] if cup["status"] == "parked"]
+        self.assertEqual(parked, [5])
 
     async def test_gantry_failure_is_reported(self):
         client, _ = await self.connect()

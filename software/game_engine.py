@@ -16,6 +16,13 @@ Typical use:
 
 Coordinates are in millimeters on the gantry workspace.
 Positive Y points toward the FRONT of the table.
+
+Cup IDs match the Arduino's numbering: a cup's ID is its spot in
+the current formation, counted by level from the bottom-left cup
+(0) across the bottom row, then the next row up (see layouts.py).
+IDs are given when a game is racked and given again after every
+rearrangement. In between they stay fixed, so a hit cup leaves a
+gap. Parked cups are numbered after the active ones.
 """
 
 from dataclasses import dataclass
@@ -75,9 +82,9 @@ REARRANGE_FORMATIONS = {
     2: "vertical_2",
 }
 
+# Cup IDs, which are also formation positions.
 TRIANGLE_10_SIDE_CUPS = {4, 6, 7, 8}
 TRIANGLE_10_MIDDLE_CUPS = {1, 2, 5}
-# Formation positions, not cup IDs (they differ after a rearrange).
 TRIANGLE_6_MIDDLE_CUPS = {1}
 
 
@@ -316,11 +323,15 @@ class GameEngine:
     Game state plus the rules for changing it.
 
     Read-only attributes for drawing or reporting:
-        active        {cup_id: TablePosition} cups in play
+        active        {cup_id: TablePosition} cups in play;
+                      cup_id is the cup's spot in the formation
         parked        {cup_id: TablePosition} cups in parking slots
         slots         {slot_id: TablePosition}
         occupancy     {slot_id: cup_id or None}
         layout_name   current formation
+        formation_positions
+                      {spot: TablePosition} every spot of the
+                      formation, including hit cups' spots
         gantry_position
         busy          True while execute() is running
 
@@ -368,11 +379,8 @@ class GameEngine:
             self.layout_name, self.workspace, self.cup
         )
 
-        # Active cup ID -> position index in the current formation.
-        self.formation_index = {cup_id: cup_id for cup_id in self.active}
-
-        # Formation position index -> table position, including
-        # positions whose cups have been removed.
+        # Formation spot (= cup ID) -> table position, including
+        # spots whose cups have been removed.
         self.formation_positions = dict(self.active)
 
         self.parked = {}
@@ -457,7 +465,8 @@ class GameEngine:
             {
                 "id": cup_id,
                 "status": "active",
-                "formation_index": self.formation_index.get(cup_id),
+                # Cup IDs are formation spots.
+                "formation_index": cup_id,
                 **_position_dict(position),
             }
             for cup_id, position in sorted(self.active.items())
@@ -471,18 +480,13 @@ class GameEngine:
             for cup_id, position in sorted(self.parked.items())
         ]
 
-        # Every spot of the current formation, with the cup that is
-        # in it or was last in it, so clients can draw hit cups as
-        # empty outlines where they stood.
-        cup_in_spot = {
-            index: cup_id
-            for cup_id, index in self.formation_index.items()
-        }
-
+        # Every spot of the current formation, so clients can draw
+        # hit cups as empty outlines where they stood. A spot's cup
+        # ID is its index.
         spots = [
             {
                 "index": index,
-                "cup_id": cup_in_spot.get(index),
+                "cup_id": index,
                 **_position_dict(position),
             }
             for index, position in sorted(self.formation_positions.items())
@@ -670,8 +674,7 @@ class GameEngine:
 
         if (
             self.layout_name == "triangle_6"
-            and self.formation_index.get(selected_id)
-            in TRIANGLE_6_MIDDLE_CUPS
+            and selected_id in TRIANGLE_6_MIDDLE_CUPS
         ):
             log.info(
                 "Cup %s: using hardcoded middle-cup strategy",
@@ -680,9 +683,7 @@ class GameEngine:
 
             result = choose_triangle_6_middle_plan(
                 selected_id, active, parked,
-                self.gantry_position,
-                formation_index=self.formation_index,
-                **args
+                self.gantry_position, **args
             )
 
             if result is None:
@@ -805,8 +806,8 @@ class GameEngine:
 
             if plan.kind == "rearrange":
                 self.layout_name = plan.formation
-                self.formation_index = dict(plan.assignment)
                 self.formation_positions = dict(plan.targets)
+                self._renumber(plan.assignment)
                 self.rearrangements_left -= 1
 
             self.game_started = True
@@ -848,6 +849,46 @@ class GameEngine:
     # --------------------------------------------------------
     # Internals
     # --------------------------------------------------------
+
+    def _renumber(self, assignment):
+        """
+        Give cups new IDs after a rearrangement, the way the
+        Arduino numbers them: each active cup takes the index of
+        its spot in the new formation (assignment maps old ID ->
+        spot). Parked cups follow, numbered from len(active) in
+        parking-slot order, so no two cups share an ID.
+        """
+
+        self.active = {
+            assignment[cup_id]: position
+            for cup_id, position in self.active.items()
+        }
+
+        new_id = {}
+        next_id = len(self.active)
+
+        for slot_id in self.slots:
+            cup_id = self.occupancy.get(slot_id)
+
+            if cup_id is not None:
+                new_id[cup_id] = next_id
+                next_id += 1
+
+        # Parked cups not in a slot (should not happen).
+        for cup_id in sorted(self.parked):
+            if cup_id not in new_id:
+                new_id[cup_id] = next_id
+                next_id += 1
+
+        self.parked = {
+            new_id[cup_id]: position
+            for cup_id, position in self.parked.items()
+        }
+
+        self.occupancy = {
+            slot_id: None if cup_id is None else new_id[cup_id]
+            for slot_id, cup_id in self.occupancy.items()
+        }
 
     def _require_idle(self):
         if self.busy:
