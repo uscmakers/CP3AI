@@ -5,6 +5,11 @@ import Foundation
 struct CupPosition: Hashable {
     var x: Double
     var y: Double
+
+    /// Bottom row first, then left to right within a row.
+    static func levelOrder(_ a: CupPosition, _ b: CupPosition) -> Bool {
+        abs(a.y - b.y) > 0.01 ? a.y < b.y : a.x < b.x
+    }
 }
 
 /// A named arrangement of cups. Coordinates are relative; views center them automatically.
@@ -13,9 +18,17 @@ struct Formation: Identifiable, Hashable {
     let id: String
     let name: String
     let detail: String
+    /// Listed in level order: bottom row first, left to right within a row.
+    /// A position's index is the ID of the cup standing there.
     let positions: [CupPosition]
 
     var cupCount: Int { positions.count }
+
+    /// `positions` sorted into level order, the Arduino's cup numbering.
+    /// Matches `level_order()` in `software/layouts.py`.
+    var levelOrderedPositions: [CupPosition] {
+        positions.sorted(by: CupPosition.levelOrder)
+    }
     var displayName: String { "\(name) (\(detail))" }
 }
 
@@ -52,9 +65,10 @@ enum FormationLibrary {
         id: "backpack_kid_5",
         name: "Backpack",
         detail: "3 + 2",
+        // Staggered columns, so each cup is its own level: IDs zigzag left, right, left...
         positions: [
-            .init(x: 0, y: 0), .init(x: 0, y: 1), .init(x: 0, y: 2),
-            .init(x: h, y: 0.5), .init(x: h, y: 1.5),
+            .init(x: 0, y: 0), .init(x: h, y: 0.5), .init(x: 0, y: 1),
+            .init(x: h, y: 1.5), .init(x: 0, y: 2),
         ]
     )
 
