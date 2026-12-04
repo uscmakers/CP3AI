@@ -430,28 +430,6 @@ class GameEngine:
     def is_cleared(self):
         return not self.active
 
-    def find_cup_near(self, position, tolerance=None):
-        """
-        Active cup whose center is closest to position, within
-        tolerance mm (default: the cup's rim radius). Use this to
-        match a detection in table coordinates to a cup.
-        """
-
-        if tolerance is None:
-            tolerance = self.cup.rim_diameter / 2
-
-        best_id = None
-        best_distance = tolerance
-
-        for cup_id, cup_position in self.active.items():
-            distance = distance_between(position, cup_position)
-
-            if distance <= best_distance:
-                best_id = cup_id
-                best_distance = distance
-
-        return best_id
-
     def snapshot(self):
         """JSON-serializable view of the game for clients."""
 
