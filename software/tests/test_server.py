@@ -114,7 +114,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.gantry = FakeGantry()
         self.engine = GameEngine(start_formation="triangle_6")
-        self.server = TableServer(self.engine, self.gantry, min_confidence=0.5)
+        self.server = TableServer(self.engine, self.gantry)
         self.listener = await asyncio.start_server(
             self.server.handle_connection, "127.0.0.1", 0
         )
@@ -170,43 +170,26 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         watched, _ = await watcher.recv_until(idle_state)
         self.assertEqual(watched["remaining"], 5)
 
-    async def test_cv_hit_by_position(self):
-        client, state = await self.connect()
-        target = next(cup for cup in state["cups"] if cup["id"] == 4)
+    async def test_cv_hit_message_parks_cup(self):
+        # The CV sends only successful shots, as {"type": "cup_hit", "cup_id": N}.
+        client, _ = await self.connect()
 
-        await client.send({
-            "type": "cup_hit",
-            "x_mm": target["x_mm"] + 10,
-            "y_mm": target["y_mm"] - 5,
-            "confidence": 0.9,
-        })
+        await client.send({"type": "cup_hit", "cup_id": 4})
         state, _ = await client.recv_until(idle_state)
 
         parked = [cup["id"] for cup in state["cups"] if cup["status"] == "parked"]
         self.assertEqual(parked, [4])
 
-    async def test_cv_hit_with_no_cup_there(self):
+    async def test_cup_hit_without_cup_id_is_rejected(self):
         client, _ = await self.connect()
 
+        # The old coordinate form is no longer accepted.
         await client.send({"type": "cup_hit", "x_mm": 5, "y_mm": 1100})
         reply = await client.recv()
 
         self.assertEqual(reply["type"], "error")
-        self.assertIn("No cup in play", reply["message"])
+        self.assertIn("cup_id", reply["message"])
         self.assertEqual(self.gantry.moves, [])
-
-    async def test_low_confidence_hit_is_ignored(self):
-        client, state = await self.connect()
-        cup = state["cups"][0]
-
-        await client.send({
-            "type": "cup_hit", "x_mm": cup["x_mm"], "y_mm": cup["y_mm"], "confidence": 0.2,
-        })
-        reply = await client.recv()
-
-        self.assertEqual(reply["type"], "error")
-        self.assertIn("confidence", reply["message"])
-        self.assertEqual(self.engine.snapshot()["remaining"], 6)
 
     async def test_commands_rejected_while_gantry_moves(self):
         client, state = await self.connect()
@@ -217,8 +200,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(busy["busy"])
 
         # A camera hit and an app command arriving now are both refused.
-        cup = next(c for c in state["cups"] if c["id"] == 2)
-        await client.send({"type": "cup_hit", "x_mm": cup["x_mm"], "y_mm": cup["y_mm"]})
+        await client.send({"type": "cup_hit", "cup_id": 2})
         reply = await client.recv()
         self.assertEqual(reply["type"], "error")
         self.assertIn("Gantry is moving", reply["message"])
@@ -299,8 +281,10 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             ("not json", "must be JSON"),
             ("[1, 2]", "JSON objects"),
             ('{"type": "launch"}', "Unknown message type"),
-            ('{"type": "cup_hit"}', "needs cup_id"),
-            ('{"type": "cup_hit", "cup_id": "3"}', "must be an integer"),
+            ('{"type": "cup_hit"}', "needs an integer cup_id"),
+            ('{"type": "cup_hit", "cup_id": "3"}', "needs an integer cup_id"),
+            ('{"type": "cup_hit", "cup_id": 3.0}', "needs an integer cup_id"),
+            ('{"type": "cup_hit", "cup_id": true}', "needs an integer cup_id"),
             ('{"type": "cup_hit", "cup_id": 42}', "not in play"),
             ('{"type": "reset", "start_formation": "vertical_2"}', "start_formation"),
         ]:

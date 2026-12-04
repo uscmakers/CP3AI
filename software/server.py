@@ -3,17 +3,17 @@ Cup pong table server.
 
 Runs the game on the UNO Q's Linux side. It connects:
 
-- the computer vision, which reports hits,
+- the computer vision (the UNO Q's microprocessor side), which
+  reports successful shots,
 - the game logic (GameEngine), which plans the cup movements,
 - the gantry, which carries them out (simulated for now), and
 - the iOS app, which shows the live state and sends commands.
 
 Everyone talks to it over one WebSocket (default port 8765) using
-JSON messages; see docs/websocket-protocol.md. The CV sends the same
-cup_hit message the app does, with table coordinates instead of a
-cup ID:
+JSON messages; see docs/websocket-protocol.md. The CV sends only
+successful shots, as the same cup_hit message the app sends:
 
-    {"type": "cup_hit", "x_mm": 405.0, "y_mm": 86.0, "confidence": 0.93}
+    {"type": "cup_hit", "cup_id": 5}
 
 Run it:
 
@@ -23,7 +23,6 @@ Run it:
 Type commands into its terminal to test without the CV or the app:
 
     hit 3            cup 3 was hit
-    hitxy 405 86     a hit at table position x=405 mm, y=86 mm
     rearrange        rearrange into the offered formation
     reset [name]     re-rack (optionally triangle_10 or triangle_6)
     state            print the current state
@@ -33,7 +32,6 @@ import argparse
 import asyncio
 import json
 import logging
-import math
 import sys
 
 from game_engine import (
@@ -43,7 +41,6 @@ from game_engine import (
     START_FORMATIONS,
 )
 from gantry import SimulatedGantry
-from movement_planner import TablePosition
 import ws
 
 
@@ -60,10 +57,9 @@ class TableServer:
     camera hits seen while cups are sliding are dropped.
     """
 
-    def __init__(self, engine, gantry, min_confidence=0.0):
+    def __init__(self, engine, gantry):
         self.engine = engine
         self.gantry = gantry
-        self.min_confidence = min_confidence
 
         self.clients = set()
         self._action = asyncio.Lock()
@@ -163,43 +159,9 @@ class TableServer:
 
     async def cup_hit(self, message, reply):
         cup_id = message.get("cup_id")
-        confidence = message.get("confidence")
 
-        if confidence is not None:
-            if not is_number(confidence):
-                await reply(error_message("confidence must be a number"))
-                return
-            if confidence < self.min_confidence:
-                log.info("Ignoring hit with confidence %.2f", confidence)
-                await reply(error_message(
-                    f"Hit ignored: confidence {confidence:.2f} is below "
-                    f"{self.min_confidence:.2f}"
-                ))
-                return
-
-        if cup_id is None:
-            x, y = message.get("x_mm"), message.get("y_mm")
-            if not (is_number(x) and is_number(y)):
-                await reply(error_message(
-                    "cup_hit needs cup_id, or x_mm and y_mm"
-                ))
-                return
-
-            if self._action.locked():
-                await reply(busy_message())
-                return
-
-            cup_id = self.engine.find_cup_near(TablePosition(x, y))
-            if cup_id is None:
-                await reply(error_message(
-                    f"No cup in play at x={x:.0f} mm, y={y:.0f} mm"
-                ))
-                return
-
-            log.info("Hit at (%.0f, %.0f) mm is cup %s", x, y, cup_id)
-
-        elif not isinstance(cup_id, int) or isinstance(cup_id, bool):
-            await reply(error_message("cup_id must be an integer"))
+        if not isinstance(cup_id, int) or isinstance(cup_id, bool):
+            await reply(error_message("cup_hit needs an integer cup_id"))
             return
 
         await self._run_action(
@@ -331,11 +293,6 @@ class TableServer:
                     await self.handle_message(
                         {"type": "cup_hit", "cup_id": int(args[0])}, reply
                     )
-                elif command == "hitxy" and len(args) == 2:
-                    await self.handle_message(
-                        {"type": "cup_hit", "x_mm": float(args[0]), "y_mm": float(args[1])},
-                        reply,
-                    )
                 elif command == "rearrange" and not args:
                     await self.handle_message({"type": "rearrange"}, reply)
                 elif command == "reset" and len(args) <= 1:
@@ -347,12 +304,12 @@ class TableServer:
                     print(json.dumps(self._state, indent=2), flush=True)
                 else:
                     print(
-                        "commands: hit <cup>, hitxy <x_mm> <y_mm>, rearrange, "
+                        "commands: hit <cup>, rearrange, "
                         "reset [triangle_10|triangle_6], state",
                         flush=True,
                     )
             except ValueError:
-                print("numbers expected", flush=True)
+                print("cup ID must be a whole number", flush=True)
 
 
 def error_message(text):
@@ -361,14 +318,6 @@ def error_message(text):
 
 def busy_message():
     return error_message("Gantry is moving; try again when it stops")
-
-
-def is_number(value):
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-    )
 
 
 async def serve(host, port, server, console=True):
@@ -381,7 +330,7 @@ async def serve(host, port, server, console=True):
 
     async with listener:
         if console:
-            log.info("Type: hit <cup>, hitxy <x> <y>, rearrange, reset, state")
+            log.info("Type: hit <cup>, rearrange, reset, state")
             await asyncio.gather(listener.serve_forever(), server.console())
         else:
             await listener.serve_forever()
@@ -398,8 +347,6 @@ def main():
                         help="starting formation")
     parser.add_argument("--speed", type=float, default=250.0,
                         help="simulated gantry speed in mm/s (0 = instant)")
-    parser.add_argument("--min-confidence", type=float, default=0.0,
-                        help="ignore CV hits reported below this confidence")
     parser.add_argument("--no-console", action="store_true",
                         help="don't read commands from the terminal")
     parser.add_argument("--log-level", default="INFO")
@@ -413,7 +360,7 @@ def main():
 
     engine = GameEngine(start_formation=args.start)
     gantry = SimulatedGantry(speed_mm_s=args.speed, settle_s=0.3 if args.speed > 0 else 0)
-    server = TableServer(engine, gantry, min_confidence=args.min_confidence)
+    server = TableServer(engine, gantry)
 
     try:
         asyncio.run(serve(args.host, args.port, server, console=not args.no_console))
