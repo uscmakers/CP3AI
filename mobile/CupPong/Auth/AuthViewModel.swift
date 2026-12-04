@@ -28,7 +28,10 @@ final class AuthViewModel {
     private(set) var isSigningIn = false
     var errorMessage: String?
 
-    private static let guestKey = "isGuest"
+    /// Whether the user has left the start screen this session. Every launch begins on the
+    /// start screen, even when Firebase has restored a Google account.
+    private(set) var hasEntered = false
+
     private var listener: AuthStateDidChangeListenerHandle?
 
     /// False until a `GoogleService-Info.plist` with a `CLIENT_ID` is added to the app target;
@@ -40,7 +43,6 @@ final class AuthViewModel {
               let options = FirebaseOptions(contentsOfFile: path),
               let clientID = options.clientID else {
             isGoogleSignInAvailable = false
-            state = UserDefaults.standard.bool(forKey: Self.guestKey) ? .guest : .signedOut
             return
         }
         isGoogleSignInAvailable = true
@@ -60,14 +62,25 @@ final class AuthViewModel {
 
     var isGuest: Bool { state == .guest }
 
+    /// True once the user has picked an option on the start screen and still has an identity.
+    var showsGame: Bool { hasEntered && state != .signedOut }
+
     var profile: UserProfile? {
         if case .signedIn(let profile) = state { return profile }
         return nil
     }
 
+    /// Leaves the start screen with the Google account Firebase restored.
+    func continueSignedIn() {
+        guard profile != nil else { return }
+        hasEntered = true
+    }
+
+    /// Plays without an account for this session. Signs out a restored Google account first.
     func continueAsGuest() {
-        UserDefaults.standard.set(true, forKey: Self.guestKey)
+        if profile != nil { signOutOfGoogle() }
         state = .guest
+        hasEntered = true
     }
 
     @MainActor
@@ -86,8 +99,9 @@ final class AuthViewModel {
                 withIDToken: idToken,
                 accessToken: result.user.accessToken.tokenString
             )
-            try await Auth.auth().signIn(with: credential)
-            UserDefaults.standard.set(false, forKey: Self.guestKey)
+            let authResult = try await Auth.auth().signIn(with: credential)
+            update(for: authResult.user)
+            hasEntered = true
         } catch let error as GIDSignInError where error.code == .canceled {
             // The user closed the Google sheet; nothing to report.
         } catch {
@@ -95,18 +109,24 @@ final class AuthViewModel {
         }
     }
 
+    /// Returns to the start screen, signing out of Google if signed in.
     func signOut() {
-        UserDefaults.standard.set(false, forKey: Self.guestKey)
-        if isGoogleSignInAvailable {
-            GIDSignIn.sharedInstance.signOut()
-            do {
-                try Auth.auth().signOut()
-            } catch {
-                errorMessage = error.localizedDescription
-                return
-            }
-        }
+        if profile != nil, !signOutOfGoogle() { return }
         state = .signedOut
+        hasEntered = false
+    }
+
+    @discardableResult
+    private func signOutOfGoogle() -> Bool {
+        guard isGoogleSignInAvailable else { return true }
+        GIDSignIn.sharedInstance.signOut()
+        do {
+            try Auth.auth().signOut()
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
     }
 
     /// Passes the Google sign-in redirect back to the SDK.
@@ -118,8 +138,8 @@ final class AuthViewModel {
     private func update(for user: User?) {
         if let user {
             state = .signedIn(UserProfile(name: user.displayName, email: user.email, photoURL: user.photoURL))
-        } else {
-            state = UserDefaults.standard.bool(forKey: Self.guestKey) ? .guest : .signedOut
+        } else if state != .guest {
+            state = .signedOut
         }
     }
 }

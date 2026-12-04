@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// First screen: sign in with Google or skip and play as a guest.
+/// Start screen, shown on every launch: sign in with Google (or continue with the account
+/// Firebase restored), or play as a guest.
 struct LoginView: View {
     @Environment(AuthViewModel.self) private var auth
 
@@ -25,24 +26,43 @@ struct LoginView: View {
             Spacer()
 
             VStack(spacing: 12) {
-                Button {
-                    Task { await auth.signInWithGoogle() }
-                } label: {
-                    HStack(spacing: 10) {
-                        if auth.isSigningIn {
-                            ProgressView()
-                        } else {
-                            Image(systemName: "g.circle.fill")
+                if let profile = auth.profile {
+                    // Firebase restored the last Google account: let the user keep using it.
+                    Button {
+                        auth.continueSignedIn()
+                    } label: {
+                        HStack(spacing: 10) {
+                            ProfileAvatar(photoURL: profile.photoURL)
+                                .frame(width: 24, height: 24)
+                            Text("Continue as \(profile.name ?? profile.email ?? "Google User")")
+                                .lineLimit(1)
                         }
-                        Text("Sign in with Google")
+                        .font(.body.weight(.semibold))
+                        .frame(maxWidth: .infinity)
                     }
-                    .font(.body.weight(.semibold))
-                    .frame(maxWidth: .infinity)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .buttonBorderShape(.roundedRectangle(radius: 14))
+                } else {
+                    Button {
+                        Task { await auth.signInWithGoogle() }
+                    } label: {
+                        HStack(spacing: 10) {
+                            if auth.isSigningIn {
+                                ProgressView()
+                            } else {
+                                Image(systemName: "g.circle.fill")
+                            }
+                            Text("Sign in with Google")
+                        }
+                        .font(.body.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .buttonBorderShape(.roundedRectangle(radius: 14))
+                    .disabled(!auth.isGoogleSignInAvailable || auth.isSigningIn)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .buttonBorderShape(.roundedRectangle(radius: 14))
-                .disabled(!auth.isGoogleSignInAvailable || auth.isSigningIn)
 
                 Button {
                     auth.continueAsGuest()
