@@ -131,7 +131,11 @@ class Server:
             return
 
         if kind == "cup_hit":
+            # Hits from the camera and the app alike: {"type": "cup_hit", "cup_id": N}.
             cup = message.get("cup_id")
+            if not isinstance(cup, int) or isinstance(cup, bool):
+                await reply(error("cup_hit needs an integer cup_id"))
+                return
             if cup not in game.active:
                 await reply(error(f"Cup {cup} is not in play"))
                 return
